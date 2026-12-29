@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>원정대 갱신</title>
+<style>
+:root{--bg:#0e1117;--panel:#161b24;--line:#262e3d;--ink:#e9edf4;--sub:#8b96a8;--gold:#E8C268;--ok:#3ccf8e;--err:#ff6b6b}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);color-scheme:dark;font:16px/1.55 "Pretendard","Malgun Gothic","Apple SD Gothic Neo",sans-serif;word-break:keep-all}
+.wrap{max-width:640px;margin:0 auto;padding:24px 16px 48px}
+h1{margin:0 0 4px;font-size:28px;line-height:1.15}
+.sub{color:var(--sub);font-size:14px;margin:0 0 18px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px}
+label{display:block;font-size:13px;color:var(--sub);margin-bottom:10px}
+input[type=text],input[type=password]{display:block;width:100%;margin-top:4px;background:#0b0e14;border:1px solid var(--line);color:var(--ink);border-radius:8px;padding:11px 12px;font-size:16px}
+.chk{display:flex;gap:8px;align-items:center;color:var(--ink);font-size:14px}
+.chk input{width:18px;height:18px;accent-color:var(--gold)}
+button,a.btn{display:block;width:100%;text-align:center;text-decoration:none;font:inherit;font-weight:700;font-size:17px;border-radius:10px;border:0;padding:14px;min-height:52px;cursor:pointer}
+#go{background:var(--gold);color:#1a1300}
+#go:disabled{opacity:.5}
+#copy{background:var(--ok);color:#04140c;margin-top:10px}
+#open{background:#2a3142;color:var(--ink);margin-top:8px}
+button:focus-visible,a.btn:focus-visible,input:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+#msg{margin-top:12px;font-size:14px;color:var(--sub);min-height:22px}
+#msg.err{color:var(--err)}#msg.ok{color:var(--ok)}
+#done{display:none}
+#done.on{display:block}
+table{width:100%;border-collapse:collapse;font-size:14px;margin-top:6px}
+td{padding:6px 4px;border-bottom:1px solid var(--line)}
+td.r{text-align:right;font-variant-numeric:tabular-nums}
+.cls{color:var(--sub);font-size:12px}
+textarea{width:100%;height:70px;margin-top:10px;background:#0b0e14;color:var(--sub);border:1px solid var(--line);border-radius:8px;font:12px monospace;display:none}
+details{color:var(--sub);font-size:13px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>원정대 갱신</h1>
+<p class="sub">로스트아크 API로 원정대 전투력을 조회해서, 원정대 페이지에 붙여넣을 데이터를 만듭니다.</p>
+
+<div class="card" id="setup">
+ <label>API 키<input id="key" type="password" autocomplete="off" placeholder="developer-lostark에서 발급한 키"></label>
+ <label>캐릭터명 (원정대 아무 캐릭터)<input id="name" type="text" autocomplete="off"></label>
+ <label class="chk"><input id="remember" type="checkbox" checked> 이 기기에 키 저장</label>
+</div>
+
+<button id="go" type="button">갱신</button>
+<div id="msg"></div>
+
+<div class="card" id="done" style="margin-top:14px">
+ <div id="summary"></div>
+ <button id="copy" type="button">복사하기</button>
+ <a class="btn" id="open" href="https://claude.ai/artifact/LAf6y8LYHEXczD6ofS9TRj" target="_blank" rel="noopener">원정대 페이지 열기</a>
+ <textarea id="raw" readonly aria-label="조회 데이터"></textarea>
+ <table id="tbl"></table>
+</div>
+
+<details class="card"><summary>사용 방법</summary>
+<p>1. [갱신]을 누르고 조회가 끝나면 [복사하기]를 누릅니다.<br>
+2. [원정대 페이지 열기] → [데이터 붙여넣기] 칸에 붙여넣으면 바로 저장됩니다.<br>
+3. 키는 이 기기의 브라우저에만 저장되고, 로스트아크 API 서버로만 전송됩니다.<br>
+4. "요청이 너무 많습니다"가 뜨면 1분 뒤 다시 누르세요(분당 100회 제한).</p>
+</details>
+</div>
+
+<script>
+{
+const API='https://developer-lostark.game.onstove.com';
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const st={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}},del(k){try{localStorage.removeItem(k)}catch(e){}}};
+const num=v=>{const n=parseFloat(String(v??'').replace(/,/g,''));return isNaN(n)?null:n};
+let json='';
+
+if(st.get('loa_key')){$('key').value=st.get('loa_key')}
+$('name').value=st.get('loa_name')||'';
+
+function msg(t,c){$('msg').textContent=t;$('msg').className=c||''}
+async function call(path,key){
+ let r;
+ try{r=await fetch(API+path,{headers:{accept:'application/json',authorization:'bearer '+key}})}
+ catch(e){throw new Error('서버에 연결하지 못했습니다. 인터넷 연결을 확인하세요.')}
+ if(r.status===401)throw new Error('API 키가 올바르지 않습니다.');
+ if(r.status===429)throw new Error('요청이 너무 많습니다. 1분 뒤 다시 누르세요.');
+ if(r.status===503)throw new Error('로스트아크 점검 중입니다.');
+ if(!r.ok)throw new Error('오류가 발생했습니다 (HTTP '+r.status+').');
+ const t=await r.text();return t?JSON.parse(t):null;
+}
+function findCP(p){
+ if(!p)return null;
+ for(const k of Object.keys(p)){if(/combat/i.test(k)){const n=num(p[k]);if(n!==null)return n}}
+ if(Array.isArray(p.Stats))for(const s of p.Stats){if(/전투력/.test(s.Type||'')){const n=num(s.Value);if(n!==null)return n}}
+ return null;
+}
+function stamp(){const d=new Date(),z=n=>String(n).padStart(2,'0');return d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate())+' '+z(d.getHours())+':'+z(d.getMinutes())}
+
+$('go').addEventListener('click',async()=>{
+ const key=$('key').value.trim().replace(/^bearer\s+/i,''),name=$('name').value.trim();
+ if(!key||!name)return msg('API 키와 캐릭터명을 입력하세요.','err');
+ if($('remember').checked)st.set('loa_key',key);else st.del('loa_key');
+ st.set('loa_name',name);
+ $('go').disabled=true;$('done').classList.remove('on');
+ try{
+  msg('원정대 목록을 불러오는 중…');
+  const sib=await call('/characters/'+encodeURIComponent(name)+'/siblings',key);
+  if(!Array.isArray(sib)||!sib.length)throw new Error('캐릭터를 찾지 못했습니다. 이름을 확인하세요.');
+  const me=sib.find(s=>s.CharacterName===name);
+  const server=me?me.ServerName:sib[0].ServerName;
+  const mine=sib.filter(s=>s.ServerName===server);
+  const chars=[];
+  for(let i=0;i<mine.length;i++){
+   const s=mine[i];
+   msg('캐릭터 정보 불러오는 중… ('+(i+1)+'/'+mine.length+') '+s.CharacterName);
+   let p=null;
+   try{p=await call('/armories/characters/'+encodeURIComponent(s.CharacterName)+'/profiles',key)}catch(e){if(/키|점검|너무/.test(e.message))throw e}
+   chars.push({name:s.CharacterName,cls:s.CharacterClassName||'',il:num(p&&p.ItemAvgLevel||s.ItemAvgLevel)||0,cp:findCP(p)});
+   await new Promise(r=>setTimeout(r,200));
+  }
+  chars.sort((a,b)=>(b.cp??0)-(a.cp??0));
+  json=JSON.stringify({v:1,time:stamp(),server,chars});
+  $('raw').value=json;
+  $('summary').innerHTML='<b>'+esc(server)+'</b> 서버 · '+chars.length+'캐릭터 조회 완료';
+  $('tbl').innerHTML=chars.map(c=>'<tr><td>'+esc(c.name)+' <span class="cls">'+esc(c.cls)+'</span></td><td class="r">'+(c.cp!=null?Math.round(c.cp).toLocaleString('ko-KR'):'-')+'</td></tr>').join('');
+  $('done').classList.add('on');
+  msg('조회 완료. [복사하기]를 누르세요.','ok');
+ }catch(e){msg(e.message,'err')}
+ finally{$('go').disabled=false}
+});
+$('copy').addEventListener('click',async()=>{
+ if(!json)return;
+ try{await navigator.clipboard.writeText(json);msg('복사했습니다. [원정대 페이지 열기] → 붙여넣기 하세요.','ok')}
+ catch(e){$('raw').style.display='block';$('raw').select();msg('자동 복사가 막혔습니다. 아래 칸을 길게 눌러 전체 선택 → 복사하세요.','err')}
+});
+}
+</script>
+</body>
+</html>
